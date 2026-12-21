@@ -16,6 +16,7 @@ final class Audit
         'completed' => 'Alla har signerat, signerad PDF skapad',
         'cancelled' => 'Signeringen avbröts',
         'mail_failed' => 'Mejl kunde inte skickas',
+        'activated' => 'Betalning verifierad, ärendet aktiverat',
     ];
 
     public static function log(string $event, ?int $documentId = null, ?int $signerId = null, ?string $detail = null): void

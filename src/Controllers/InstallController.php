@@ -68,6 +68,9 @@ final class InstallController
             'email' => $email,
             'password_hash' => password_hash($password, PASSWORD_DEFAULT),
             'role' => 'admin',
+            // Första administratören är intern: gratis och verifierad.
+            'tier' => 'free',
+            'email_verified_at' => Db::now(),
             'created_at' => Db::now(),
         ]);
     }

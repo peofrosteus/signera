@@ -11,6 +11,13 @@ final class Mailer
     public static ?string $lastError = null;
 
     /**
+     * Testsöm: om satt tas mejlet emot av den här funktionen i stället för att skickas.
+     * Signatur: fn(string $toEmail, string $toName, string $subject, string $template, array $data): bool
+     * @var (callable(string, string, string, string, array): bool)|null
+     */
+    public static $sink = null;
+
+    /**
      * Skickar ett mejl renderat från templates/mail/{template}.php.
      * Returnerar false (och loggar) om det inte gick, så att flödet kan fortsätta.
      *
@@ -18,6 +25,9 @@ final class Mailer
      */
     public static function send(string $toEmail, string $toName, string $subject, string $template, array $data = [], array $attachments = []): bool
     {
+        if (self::$sink !== null) {
+            return (bool) (self::$sink)($toEmail, $toName, $subject, $template, $data);
+        }
         $html = View::fetch('mail/layout', [
             'subject' => $subject,
             'body' => View::fetch('mail/' . $template, $data),

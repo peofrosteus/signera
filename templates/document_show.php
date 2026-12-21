@@ -4,7 +4,7 @@
         <h1><?= e($document['title']) ?></h1>
         <p class="muted small">
             <?= status_badge($document['status']) ?>
-            Skickat <?= e(format_dt($document['created_at'])) ?> av <?= e($creator['name']) ?>
+            <?= $document['status'] === 'draft' ? 'Skapat' : 'Skickat' ?> <?= e(format_dt($document['created_at'])) ?> av <?= e($creator['name']) ?>
             · <?= (int) $document['page_count'] ?> sidor · ID <?= e($document['public_id']) ?>
         </p>
     </div>
@@ -15,6 +15,38 @@
         <?php endif; ?>
     </div>
 </div>
+
+<?php if ($document['status'] === 'draft'): ?>
+    <section class="card stack">
+        <h2>Betala för att skicka</h2>
+        <?php if ($payment !== null): ?>
+            <p><span class="price"><?= e(money((int) $payment['amount_ore'], $payment['currency'])) ?></span>
+               <span class="muted">totalt, <?= payment_status_badge($payment['status']) ?></span></p>
+        <?php elseif ($quote !== null): ?>
+            <p><span class="price"><?= e(money($quote['amount_ore'], $quote['currency'])) ?></span> <span class="muted">totalt</span></p>
+        <?php endif; ?>
+        <p>Betalningen avser det här signeringsärendet med <?= count($signers) ?> undertecknare. Det är en engångsbetalning utan prenumeration, och ingen undertecknare behöver betala.
+           Signeringsförfrågningarna skickas först när betalningen är bekräftad.</p>
+        <?php if ($payment !== null && in_array($payment['status'], ['approved'], true)): ?>
+            <p class="muted small">Vi väntar på bekräftelse från PayPal. Du kan lämna sidan, ärendet skickas automatiskt när betalningen är bekräftad.</p>
+        <?php endif; ?>
+        <?php if ($isOwner): ?>
+            <div class="actions">
+                <form method="post" action="/documents/<?= (int) $document['id'] ?>/pay" class="inline">
+                    <?= Csrf::field() ?>
+                    <button class="btn btn-primary btn-large" type="submit">
+                        <?= $payment !== null && $payment['status'] === 'approved' ? 'Kontrollera betalningen' : 'Godkänn och betala ' . e($payment !== null ? money((int) $payment['amount_ore'], $payment['currency']) : ($quote ? money($quote['amount_ore'], $quote['currency']) : '')) . ' med PayPal' ?>
+                    </button>
+                </form>
+                <form method="post" action="/documents/<?= (int) $document['id'] ?>/discard" class="inline"
+                      data-confirm="Kasta utkastet? PDF:en och undertecknarna raderas.">
+                    <?= Csrf::field() ?>
+                    <button class="btn btn-danger" type="submit">Kasta utkast</button>
+                </form>
+            </div>
+        <?php endif; ?>
+    </section>
+<?php endif; ?>
 
 <?php if ($document['message']): ?>
     <section class="card"><p class="prewrap"><?= e($document['message']) ?></p></section>

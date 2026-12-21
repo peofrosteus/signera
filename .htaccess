@@ -11,9 +11,9 @@ DirectoryIndex index.php
     RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
 
     # Blockera allt utom assets/ och index.php
-    RewriteRule ^(config|src|storage|templates|migrations|bin|vendor)(/|$) - [F,L]
+    RewriteRule ^(config|src|storage|templates|migrations|bin|vendor|tests|docs)(/|$) - [F,L]
     RewriteRule (^|/)\.(?!well-known) - [F,L]
-    RewriteRule \.(sql|md|lock|json|dist|example|log)$ - [F,L]
+    RewriteRule \.(sql|md|lock|json|dist|example|log|xml)$ - [F,L]
 
     # Statiska filer serveras direkt, allt annat går till index.php
     RewriteCond %{REQUEST_URI} !^/assets/

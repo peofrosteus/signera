@@ -36,7 +36,7 @@ final class Documents
     /**
      * @param array<int, array{name: string, email: string, personnummer: string}> $signers
      */
-    public static function create(array $user, string $title, string $message, string $originalName, string $tmpFile, int $pageCount, array $signers): int
+    public static function create(array $user, string $title, string $message, string $originalName, string $tmpFile, int $pageCount, array $signers, bool $paymentRequired = false): int
     {
         $stored = bin2hex(random_bytes(16)) . '.pdf';
         $target = App::path('storage/originals/' . $stored);
@@ -45,7 +45,7 @@ final class Documents
             throw new \RuntimeException('Kunde inte spara filen.');
         }
 
-        $documentId = Db::transaction(function () use ($user, $title, $message, $originalName, $stored, $target, $pageCount, $signers) {
+        $documentId = Db::transaction(function () use ($user, $title, $message, $originalName, $stored, $target, $pageCount, $signers, $paymentRequired) {
             $documentId = Db::insert('documents', [
                 'public_id' => strtoupper(bin2hex(random_bytes(8))),
                 'title' => $title,
@@ -54,7 +54,9 @@ final class Documents
                 'stored_path' => $stored,
                 'sha256' => hash_file('sha256', $target),
                 'page_count' => $pageCount,
-                'status' => 'pending',
+                // Betalningspliktiga ärenden är utkast tills betalningen är verifierad (se PaymentService).
+                'status' => $paymentRequired ? 'draft' : 'pending',
+                'payment_required' => $paymentRequired ? 1 : 0,
                 'created_by' => $user['id'],
                 'created_at' => Db::now(),
             ]);
@@ -73,11 +75,65 @@ final class Documents
             return $documentId;
         });
 
-        $document = self::find($documentId);
-        foreach (self::signers($documentId) as $signer) {
-            self::sendInvite($document, $signer, 'sent');
+        if (!$paymentRequired) {
+            self::dispatchInvites($documentId);
         }
         return $documentId;
+    }
+
+    /**
+     * Skickar första inbjudan till de undertecknare som inte fått någon än.
+     * Varje undertecknare "claimas" atomiskt, så samtidiga anrop (retur + webhook) ger aldrig dubbla utskick.
+     */
+    public static function dispatchInvites(int $documentId): void
+    {
+        $document = self::find($documentId);
+        if ($document === null || $document['status'] !== 'pending') {
+            return;
+        }
+        foreach (self::signers($documentId) as $signer) {
+            $claimed = Db::run(
+                'UPDATE signers SET last_sent_at = ? WHERE id = ? AND last_sent_at IS NULL',
+                [Db::now(), $signer['id']]
+            )->rowCount();
+            if ($claimed === 1) {
+                self::sendInvite($document, $signer, 'sent');
+            }
+        }
+    }
+
+    /**
+     * Aktiverar ett betalat utkast. Returnerar true om detta anrop gjorde övergången draft -> pending.
+     * Anropet är idempotent. Det läker också ett tidigare avbrott genom att skicka kvarvarande inbjudningar.
+     */
+    public static function activate(int $documentId, string $detail = ''): bool
+    {
+        $changed = Db::run("UPDATE documents SET status = 'pending' WHERE id = ? AND status = 'draft'", [$documentId])->rowCount() === 1;
+        if ($changed) {
+            Audit::log('activated', $documentId, null, $detail !== '' ? $detail : null);
+        }
+        self::dispatchInvites($documentId);
+        return $changed;
+    }
+
+    /**
+     * Tar bort ett utkast. Utkast utan betalningsförsök raderas helt (inklusive PDF-filen).
+     * Utkast med tidigare betalningsförsök markeras som avbrutna så att betalningshistoriken är intakt.
+     */
+    public static function discardDraft(array $document): void
+    {
+        $id = (int) $document['id'];
+        $attempts = (int) Db::one('SELECT COUNT(*) AS n FROM payments WHERE document_id = ?', [$id])['n'];
+        if ($attempts > 0) {
+            Db::run("UPDATE documents SET status = 'cancelled' WHERE id = ? AND status = 'draft'", [$id]);
+            Audit::log('cancelled', $id, null, 'Utkast kastat');
+            return;
+        }
+        $deleted = Db::run("DELETE FROM documents WHERE id = ? AND status = 'draft'", [$id])->rowCount();
+        if ($deleted === 1) {
+            @unlink(self::originalPath($document));
+            Db::run('DELETE FROM audit_log WHERE document_id = ?', [$id]);
+        }
     }
 
     /** Skapar en ny unik länk (gamla slutar gälla) och mejlar den till undertecknaren. */

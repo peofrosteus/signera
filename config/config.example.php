@@ -35,6 +35,31 @@ return [
     // Visa personnummer som ÅÅÅÅMMDD-XXXX på signeringsintyget (true) eller i sin helhet (false).
     'mask_personnummer_on_certificate' => true,
 
+    // Betalning per signeringsärende via PayPal. Se docs/payments.md.
+    // Varje värde kan också sättas som miljövariabel (se .env.example), som då har företräde.
+    'payments' => [
+        // Global strömbrytare. false = alla användare använder det kostnadsfria flödet.
+        'enabled' => false,
+        'paypal' => [
+            'mode' => 'sandbox',   // 'sandbox' eller 'live'
+            'client_id' => '',
+            'client_secret' => '', // checkas aldrig in och exponeras aldrig i frontend
+            'webhook_id' => '',    // id för webhooken som registrerats hos PayPal
+            'merchant_id' => '',   // valfritt: om satt kontrolleras mottagaren på varje order
+        ],
+        // Pris per signeringsärende i minsta valutaenhet (1000 = 10,00 kr). Ändringen gäller bara nya betalningar.
+        'price_ore' => 1000,
+        'currency' => 'SEK',
+    ],
+
+    // Öppen självregistrering (nya användare blir betalande). Lämna false tills villkoren är juridiskt granskade.
+    'registration_enabled' => false,
+    // Versioner på de villkor som godkänns vid registrering. Ändra när texterna byts ut.
+    'legal' => [
+        'terms_version' => 'PLATSHALLARE-0',
+        'privacy_version' => 'PLATSHALLARE-0',
+    ],
+
     'max_upload_mb' => 20,
     'invite_valid_hours' => 72,
 ];
