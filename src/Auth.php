@@ -49,6 +49,18 @@ final class Auth
         return (self::user()['role'] ?? null) === 'admin';
     }
 
+    public static function isEmailVerified(): bool
+    {
+        return !empty(self::user()['email_verified_at']);
+    }
+
+    /** Glömmer cachad användare (används av tester och efter ändringar av kontot). */
+    public static function forget(): void
+    {
+        self::$user = null;
+        self::$loaded = false;
+    }
+
     public static function attempt(string $email, string $password): bool
     {
         $since = date('Y-m-d H:i:s', time() - self::WINDOW_MINUTES * 60);

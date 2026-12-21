@@ -39,9 +39,17 @@
         <div><button type="button" class="btn" id="add-signer">+ Lägg till undertecknare</button></div>
     </section>
 
+    <?php if (!empty($price)): ?>
+        <section class="card stack">
+            <h2>3. Kostnad</h2>
+            <p><span class="price"><?= e($price['price']) ?></span> <span class="muted">totalt för det här signeringsärendet</span></p>
+            <p class="muted small">Priset gäller hela ärendet, oavsett antal undertecknare. Du granskar ärendet och betalar via PayPal i nästa steg. Inga förfrågningar skickas till undertecknarna förrän betalningen är bekräftad.</p>
+        </section>
+    <?php endif; ?>
+
     <div class="form-actions">
         <a class="btn" href="/">Avbryt</a>
-        <button class="btn btn-primary" type="submit" id="submit-btn">Skicka för signering</button>
+        <button class="btn btn-primary" type="submit" id="submit-btn"><?= !empty($price) ? 'Spara och granska' : 'Skicka för signering' ?></button>
     </div>
 </form>
 

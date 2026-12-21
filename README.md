@@ -20,11 +20,13 @@ Gränssnitt och mejl är på svenska.
 | **Admin** | Se alla dokument, bjuda in, aktivera och inaktivera användare |
 | **Användare** | Ladda upp dokument och följa sina egna dokument |
 
-Det finns ingen öppen registrering. Den första admin skapas vid installationen och nya användare bjuds in via mejl.
+Utöver rollen har varje användare en **kategori**: *Gratis* (FREE) eller *Betalande* (PAID). Kategorin är skild från rollen och styr bara om nya signeringsärenden ska betalas via PayPal. Allt betalningsrelaterat är **avstängt som standard**, och då fungerar tjänsten som tidigare: ingen öppen registrering, användare bjuds in via mejl och alla skickar kostnadsfritt. Se [docs/payments.md](docs/payments.md).
+
+Den första admin skapas vid installationen och nya användare bjuds in via mejl. Öppen självregistrering (för betalande användare) finns men är avstängd tills `registration_enabled` slås på.
 
 ## Krav
 
-- **PHP 8.1 eller senare** med tilläggen `pdo_mysql`, `mbstring`, `openssl` och `zlib`
+- **PHP 8.1 eller senare** med tilläggen `pdo_mysql`, `mbstring`, `openssl`, `zlib` och `curl` (curl används bara när betalning via PayPal är påslagen)
 - **MySQL 5.7+ eller MariaDB 10.3+**
 - **Webbserver:** Apache med `mod_rewrite` (`.htaccess` medföljer) eller nginx (se konfigurationen nedan)
 - **SMTP-konto** för utgående mejl, eller en server där PHP:s `mail()` fungerar
@@ -62,12 +64,14 @@ Fyll i `config/config.php`:
 | `force_https` | `true` i produktion. |
 | `mask_personnummer_on_certificate` | `true` visar `ÅÅÅÅMMDD-XXXX` på intyget, `false` visar hela numret. |
 | `max_upload_mb`, `invite_valid_hours` | Maxstorlek för uppladdade PDF:er och hur länge en inbjudningslänk gäller. |
+| `payments.*` | Betalning via PayPal (av som standard). Se [docs/payments.md](docs/payments.md). |
+| `registration_enabled` | `true` öppnar `/register` för självregistrering. Lämna `false` tills villkoren är granskade. |
 
 `config/config.php` checkas inte in i git.
 
 ### 3. Webbservern
 
-Webbroten ska peka på **projektets rotmapp**. Alla anrop går till `index.php`, utom statiska filer under `/assets/`. Mapparna `config/`, `src/`, `storage/`, `templates/`, `migrations/`, `bin/` och `vendor/` får inte kunna nås via webben.
+Webbroten ska peka på **projektets rotmapp**. Alla anrop går till `index.php`, utom statiska filer under `/assets/`. Mapparna `config/`, `src/`, `storage/`, `templates/`, `migrations/`, `bin/`, `vendor/`, `tests/` och `docs/` får inte kunna nås via webben.
 
 **Apache:** den medföljande `.htaccess` sköter omdirigering, HTTPS-tvång och spärrar. `AllowOverride All` (eller minst `FileInfo` och `AuthConfig`) måste vara tillåtet för katalogen.
 
@@ -81,7 +85,7 @@ server {
     client_max_body_size 30M;
 
     location ^~ /assets/ { try_files $uri =404; }
-    location ~ ^/(config|src|storage|templates|migrations|bin|vendor)(/|$) { deny all; }
+    location ~ ^/(config|src|storage|templates|migrations|bin|vendor|tests|docs)(/|$) { deny all; }
     location ~ /\. { deny all; }
 
     location / {
@@ -130,6 +134,8 @@ git pull
 composer install --no-dev --optimize-autoloader
 ```
 
+**Migrering 002 (betalning och användarkategorier)** gör alla befintliga användare till *Gratis* och rör inga befintliga ärenden. Ta en databasdump före uppdateringen. Se [docs/payments.md](docs/payments.md#migrering-och-återställning) för detaljer och återställning.
+
 Nya databasändringar läggs som filer i `migrations/`. Kör dem med `php bin/install.php`, som bara kör migreringar som inte redan körts och inte skapar någon ny admin om användare redan finns.
 
 ## Lokal utveckling
@@ -162,6 +168,16 @@ php bin/install.php "Test Admin" admin@example.com "testlosenord123"
 php -S localhost:8000 router.php
 ```
 
+### Tester
+
+```sh
+composer install          # inkl. dev-beroenden
+docker compose up -d
+vendor/bin/phpunit
+```
+
+Testerna körs mot en separat databas (`signera_test`, återskapas vid varje körning) och använder en fejkad PayPal, så inga riktiga anrop eller betalningar görs. Det som måste verifieras manuellt i PayPal Sandbox listas i [docs/payments.md](docs/payments.md#manuellt-i-paypal-sandbox).
+
 `router.php` ersätter `.htaccess` för PHP:s inbyggda server. Är `pdo_mysql` eller `mbstring` inte aktiverade i din php.ini kan du ladda dem per körning med `php -d extension=pdo_mysql -d extension=mbstring …`.
 
 ## Projektstruktur
@@ -169,11 +185,16 @@ php -S localhost:8000 router.php
 ```
 index.php              Front controller
 assets/                CSS, JS, pdf.js och pdf-lib (lokalt, inget CDN)
+docs/                  Betalningsdokumentation och rollback-skript
 src/                   Applikationskod (namespace Signera\)
   App.php              Routing och uppstart
   Documents.php        Dokumentens livscykel: skapa, signera, avböja, slutföra
   Pdf/Certificate.php  Läser originalet och skapar signeringsintyget
-  Controllers/         Inloggning, användare, dokument, signering, installation
+  Payments/            PayPal-integration: PaymentService (betalningslogik), PayPalClient, Config, PricingPolicy
+  Tiers.php            Användarkategorier (FREE/PAID)
+  Registration.php     Självregistrering och e-postverifiering
+  Controllers/         Inloggning, användare, dokument, signering, betalning, installation
+tests/                 PHPUnit-tester (separat testdatabas, fejkad PayPal)
 templates/             Sidor och mejlmallar (templates/mail/)
 migrations/            SQL-migreringar
 bin/install.php        Installation och migrering från kommandoraden

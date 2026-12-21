@@ -7,3 +7,4 @@
 !/storage/**/.gitkeep
 /.claude/
 *.phar
+.phpunit.cache/

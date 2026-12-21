@@ -10,6 +10,9 @@ use Signera\Documents;
 use Signera\Http;
 use Signera\Mailer;
 use Signera\HttpError;
+use Signera\Payments\Config as PaymentConfig;
+use Signera\Payments\PaymentService;
+use Signera\Payments\PricingPolicy;
 use Signera\Pdf\Certificate;
 use Signera\Personnummer;
 use Signera\Session;
@@ -32,9 +35,10 @@ final class DocumentController
 
     public static function create(): void
     {
-        Auth::require();
+        $user = Auth::require();
         View::render('document_new', [
             'title' => 'Nytt dokument',
+            'price' => self::priceNote($user),
             'errors' => [],
             'old' => ['title' => '', 'message' => '', 'signers' => [['name' => '', 'email' => '', 'personnummer' => '']]],
         ]);
@@ -46,6 +50,10 @@ final class DocumentController
         $title = mb_substr(Http::post('title'), 0, 255);
         $message = mb_substr(Http::post('message'), 0, 2000);
         $errors = [];
+        $paymentRequired = PaymentService::requiredFor($user);
+        if (!Auth::isEmailVerified()) {
+            $errors[] = 'Verifiera din e-postadress innan du skickar ärenden för signering. Använd länken högst upp på sidan om du vill ha ett nytt mejl.';
+        }
 
         $signers = [];
         $emails = [];
@@ -111,17 +119,23 @@ final class DocumentController
             }
             View::render('document_new', [
                 'title' => 'Nytt dokument',
+                'price' => self::priceNote($user),
                 'errors' => $errors,
                 'old' => ['title' => Http::post('title'), 'message' => $message, 'signers' => $signers ?: [['name' => '', 'email' => '', 'personnummer' => '']]],
             ]);
             return;
         }
 
-        $id = Documents::create($user, $title, $message, $originalName, $file['tmp_name'], $pageCount, $signers);
-        $failed = Db::one("SELECT COUNT(*) AS n FROM audit_log WHERE document_id = ? AND event = 'mail_failed'", [$id]);
-        (int) $failed['n'] > 0
-            ? Session::flash('error', 'Dokumentet skapades, men något mejl kunde inte skickas. Använd "Skicka ny länk" för att försöka igen.')
-            : Session::flash('success', 'Dokumentet är skickat för signering.');
+        $id = Documents::create($user, $title, $message, $originalName, $file['tmp_name'], $pageCount, $signers, $paymentRequired);
+        if ($paymentRequired) {
+            // Inget skickas förrän betalningen är verifierad på servern (PaymentService).
+            Session::flash('success', 'Utkastet är sparat. Granska uppgifterna och betala för att skicka ärendet för signering.');
+        } else {
+            $failed = Db::one("SELECT COUNT(*) AS n FROM audit_log WHERE document_id = ? AND event = 'mail_failed'", [$id]);
+            (int) $failed['n'] > 0
+                ? Session::flash('error', 'Dokumentet skapades, men något mejl kunde inte skickas. Använd "Skicka ny länk" för att försöka igen.')
+                : Session::flash('success', 'Dokumentet är skickat för signering.');
+        }
 
         if (Http::wantsJson()) {
             Http::json(['redirect' => '/documents/' . $id]);
@@ -132,9 +146,23 @@ final class DocumentController
     public static function show(array $p): void
     {
         $document = self::authorized((int) $p['id']);
+        $user = Auth::user();
+        $isDraft = $document['status'] === 'draft';
+        $payment = PaymentService::activeForDocument((int) $document['id']);
+        if ($isDraft && (int) $document['created_by'] === (int) $user['id']) {
+            // Läker ett avbrott: betalningen kan ha bekräftats hos PayPal utan att vi hann ta emot svaret.
+            $payment = self::refreshPendingPayment($payment) ?? $payment;
+            $document = Documents::find((int) $document['id']);
+            $isDraft = $document['status'] === 'draft';
+        } elseif ($document['status'] === 'pending' && $payment !== null && $payment['status'] === 'completed') {
+            Documents::dispatchInvites((int) $document['id']);
+        }
         View::render('document_show', [
             'title' => $document['title'],
             'document' => $document,
+            'payment' => $payment,
+            'quote' => $isDraft && $payment === null ? PricingPolicy::quote($user, $document) : null,
+            'isOwner' => (int) $document['created_by'] === (int) $user['id'],
             'creator' => Documents::creator($document),
             'signers' => Documents::signers((int) $document['id']),
             'log' => Db::all(
@@ -183,6 +211,53 @@ final class DocumentController
         Documents::cancel($document);
         Session::flash('success', 'Signeringen är avbruten och undertecknarna har meddelats.');
         Http::redirect('/documents/' . $document['id']);
+    }
+
+    /** Kastar ett utkast. Bara ägaren, och aldrig medan en betalning pågår eller är genomförd. */
+    public static function discard(array $p): void
+    {
+        $user = Auth::require();
+        $document = Documents::find((int) $p['id']) ?? throw new HttpError(404);
+        if ((int) $document['created_by'] !== (int) $user['id']) {
+            throw new HttpError(403);
+        }
+        if ($document['status'] !== 'draft') {
+            throw new HttpError(400, 'Bara utkast kan kastas.');
+        }
+        $payment = PaymentService::activeForDocument((int) $document['id']);
+        if ($payment !== null && in_array($payment['status'], ['approved', 'completed'], true)) {
+            Session::flash('error', 'En betalning pågår för ärendet och utkastet kan inte kastas. Kontrollera betalningen först.');
+            Http::redirect('/documents/' . $document['id']);
+        }
+        if ($payment !== null) {
+            PaymentService::setStatus((int) $payment['id'], 'cancelled');
+        }
+        Documents::discardDraft($document);
+        Session::flash('success', 'Utkastet är borttaget.');
+        Http::redirect('/');
+    }
+
+    /** @return array{required: bool, price: string}|null */
+    private static function priceNote(array $user): ?array
+    {
+        if (!PaymentService::requiredFor($user)) {
+            return null;
+        }
+        $quote = PricingPolicy::quote($user, []);
+        return ['required' => true, 'price' => money($quote['amount_ore'], $quote['currency'])];
+    }
+
+    private static function refreshPendingPayment(?array $payment): ?array
+    {
+        if ($payment === null || $payment['provider_order_id'] === null || !in_array($payment['status'], ['pending', 'approved'], true)) {
+            return $payment;
+        }
+        try {
+            PaymentService::reconcile($payment, false);
+        } catch (\Throwable $e) {
+            error_log('Kunde inte stämma av betalning: ' . $e->getMessage());
+        }
+        return PaymentService::find((int) $payment['id']);
     }
 
     private static function authorized(int $id): array

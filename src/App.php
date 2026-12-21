@@ -3,9 +3,12 @@ declare(strict_types=1);
 
 namespace Signera;
 
+use Signera\Controllers\AccountController;
+use Signera\Controllers\AdminPaymentController;
 use Signera\Controllers\AuthController;
 use Signera\Controllers\DocumentController;
 use Signera\Controllers\InstallController;
+use Signera\Controllers\PaymentController;
 use Signera\Controllers\SignController;
 use Signera\Controllers\UserController;
 
@@ -28,6 +31,24 @@ final class App
         ['POST', '#^/users$#', [UserController::class, 'invite']],
         ['POST', '#^/users/(?<id>\d+)/reinvite$#', [UserController::class, 'reinvite']],
         ['POST', '#^/users/(?<id>\d+)/toggle$#', [UserController::class, 'toggle']],
+        ['POST', '#^/users/(?<id>\d+)/tier$#', [UserController::class, 'setTier']],
+        ['GET', '#^/users/(?<id>\d+)/payments$#', [UserController::class, 'payments']],
+
+        ['GET', '#^/register$#', [AccountController::class, 'registerForm']],
+        ['POST', '#^/register$#', [AccountController::class, 'register']],
+        ['GET', '#^/verify-email/(?<token>[A-Za-z0-9_-]{20,})$#', [AccountController::class, 'verifyEmail']],
+        ['POST', '#^/verify-email/resend$#', [AccountController::class, 'resendVerification']],
+        ['GET', '#^/terms$#', [AccountController::class, 'terms']],
+        ['GET', '#^/privacy$#', [AccountController::class, 'privacy']],
+        ['GET', '#^/account/payments$#', [PaymentController::class, 'history']],
+
+        ['POST', '#^/documents/(?<id>\d+)/pay$#', [PaymentController::class, 'start']],
+        ['POST', '#^/documents/(?<id>\d+)/discard$#', [DocumentController::class, 'discard']],
+        ['GET', '#^/payments/return$#', [PaymentController::class, 'returnFromPayPal']],
+        ['GET', '#^/payments/cancel$#', [PaymentController::class, 'cancel']],
+        ['POST', '#^/webhooks/paypal$#', [PaymentController::class, 'webhook']],
+        ['GET', '#^/admin/payments$#', [AdminPaymentController::class, 'index']],
+        ['GET', '#^/admin/payments\.csv$#', [AdminPaymentController::class, 'csv']],
 
         ['GET', '#^/documents/new$#', [DocumentController::class, 'create']],
         ['POST', '#^/documents$#', [DocumentController::class, 'store']],
@@ -63,6 +84,15 @@ final class App
         ini_set('error_log', $root . '/storage/logs/php-error.log');
     }
 
+    /** Ersätter konfigurationen. Används av tester. */
+    public static function setConfig(array $config, ?string $root = null): void
+    {
+        self::$config = $config;
+        if ($root !== null) {
+            self::$root = $root;
+        }
+    }
+
     public static function config(string $key, mixed $default = null): mixed
     {
         $value = self::$config;
@@ -90,7 +120,8 @@ final class App
         }
 
         try {
-            if ($method === 'POST') {
+            // Webhooken autentiseras med PayPals signatur i stället för CSRF-token.
+            if ($method === 'POST' && $path !== '/webhooks/paypal') {
                 Csrf::verify();
             }
             foreach (self::ROUTES as [$routeMethod, $pattern, $handler]) {

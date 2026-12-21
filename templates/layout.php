@@ -6,8 +6,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="robots" content="noindex, nofollow">
     <title><?= e(($title ?? '') !== '' ? $title . ' – ' : '') ?><?= e(App::config('app_name', 'Signera')) ?></title>
-    <link rel="stylesheet" href="/assets/app.css?v=1">
+    <link rel="stylesheet" href="/assets/app.css?v=2">
     <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+    <?= $headExtra ?? '' ?>
 </head>
 <body>
 <header class="topbar">
@@ -20,7 +21,8 @@
             <nav class="nav">
                 <a href="/">Dokument</a>
                 <a href="/documents/new">Nytt dokument</a>
-                <?php if ($user['role'] === 'admin'): ?><a href="/users">Användare</a><?php endif; ?>
+                <?php if (($user['tier'] ?? 'free') === 'paid'): ?><a href="/account/payments">Betalningar</a><?php endif; ?>
+                <?php if ($user['role'] === 'admin'): ?><a href="/users">Användare</a><a href="/admin/payments">Betalningsöversikt</a><?php endif; ?>
                 <form method="post" action="/logout" class="inline">
                     <?= Csrf::field() ?>
                     <button class="link" type="submit" title="<?= e($user['email']) ?>">Logga ut</button>
@@ -30,6 +32,15 @@
     </div>
 </header>
 <main class="wrap">
+    <?php if ($user && empty($user['email_verified_at'])): ?>
+        <div class="alert alert-info" role="status">
+            Din e-postadress är inte verifierad. Du kan inte skicka ärenden för signering förrän du har klickat på länken i verifieringsmejlet.
+            <form method="post" action="/verify-email/resend" class="inline">
+                <?= Csrf::field() ?>
+                <button class="link" type="submit"><u>Skicka verifieringsmejlet igen</u></button>
+            </form>
+        </div>
+    <?php endif; ?>
     <?php foreach ($flash as $f): ?>
         <div class="alert alert-<?= e($f['type']) ?>" role="status"><?= e($f['message']) ?></div>
     <?php endforeach; ?>

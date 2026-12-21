@@ -82,8 +82,9 @@ final class AuthController
         }
 
         Db::run(
-            'UPDATE users SET password_hash = ?, token_hash = NULL, token_expires = NULL WHERE id = ?',
-            [password_hash($password, PASSWORD_DEFAULT), $user['id']]
+            'UPDATE users SET password_hash = ?, token_hash = NULL, token_expires = NULL,
+                    email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ?',
+            [password_hash($password, PASSWORD_DEFAULT), Db::now(), $user['id']]
         );
         Auth::login($user);
         Session::flash('success', 'Ditt lösenord är sparat. Välkommen!');
